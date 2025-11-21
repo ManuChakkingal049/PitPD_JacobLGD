@@ -1,179 +1,102 @@
 import streamlit as st
 import numpy as np
-import matplotlib.pyplot as plt
 from scipy.stats import norm
-
-# -------------------------------------------------------------------
-# --- Core models ---------------------------------------------------
-# -------------------------------------------------------------------
-
-def vasicek_pd(PD, rho, x):
-    """Vasicek conditional PIT PD."""
-    a = norm.ppf(PD)
-    return norm.cdf((a - np.sqrt(rho)*x) / np.sqrt(1 - rho))
-
-def frye_lgd(PD, EL, rho, DR):
-    """
-    Jacob Frye systematic LGD.
-    PD = TTC PD
-    EL = TTC expected loss (PD * LGD)
-    DR = PIT default rate (conditional DR)
-    """
-    A = norm.ppf(PD)
-    E = norm.ppf(EL)
-    C = norm.ppf(DR)
-
-    lgd_num = norm.cdf(C - (A - E) / np.sqrt(1 - rho))
-    return lgd_num / DR
-
-
-# -------------------------------------------------------------------
-# --- Streamlit UI --------------------------------------------------
-# -------------------------------------------------------------------
-
-st.title("PIT PD, Frye PIT LGD, PIT Loss Visualizer")
-st.write("""
-This tool lets you explore the **Vasicek PIT PD model** and the **Jacob Frye PIT LGD model**,  
-and how economic conditions drive:
-- Default rates (PD),
-- Recoveries/LGD,
-- Total losses.
-
-You can also compare **multiple macro scenarios** on one plot.
-""")
+import matplotlib.pyplot as plt
 
 # -------------------------------------------------------------
-# Sidebar inputs
+# Utility functions
 # -------------------------------------------------------------
-st.sidebar.header("Model Inputs")
 
-PD = st.sidebar.number_input("TTC PD", 0.0001, 0.50, 0.02, format="%.4f")
-TTC_LGD = st.sidebar.number_input("TTC LGD", 0.01, 1.00, 0.45, format="%.2f")
+def vasicek_pit_pd(ttc_pd, rho, x):
+    a = norm.ppf(ttc_pd)
+    return norm.cdf((a - np.sqrt(rho) * x) / np.sqrt(1 - rho))
 
-# Expected Loss (optional but computed automatically)
-EL = PD * TTC_LGD
-st.sidebar.write(f"**TTC Expected Loss = PD × LGD = {EL:.4f}**")
 
-rho = st.sidebar.slider("Correlation ρ", 0.01, 0.40, 0.10)
-
-st.sidebar.subheader("Scenarios (PIT DR)")
-n_scen = st.sidebar.selectbox("Number of scenarios", [1, 2, 3], index=1)
-
-scenario_DRs = []
-for i in range(n_scen):
-    scenario_DRs.append(
-        st.sidebar.slider(
-            f"Scenario {i+1} PIT DR",
-            PD, 0.50, PD * 7,
-            PD * (i + 2),  # default increases
-            key=f"dr_{i}"
-        )
-    )
+def frye_pit_lgd(ttc_pd, el, rho, dr):
+    A = norm.ppf(ttc_pd)
+    E = norm.ppf(el)
+    C = norm.ppf(dr)
+    numerator = norm.cdf(C - (A - E) / np.sqrt(1 - rho))
+    return numerator / dr
 
 # -------------------------------------------------------------
-# Display formulas (LaTeX)
+# Streamlit UI
 # -------------------------------------------------------------
-st.markdown("""
-# 📘 Methodology & Formulas
 
-### **1. TTC PD → PIT PD (Vasicek Model)**  
-The asset variable:
-\[
-Z = \sqrt{\rho}\,X + \sqrt{1-\rho}\,\epsilon
-\]
+def main():
+    st.title("PIT PD & PIT LGD Visualizer — Vasicek + Frye Model")
 
-PIT PD conditional on macro factor \(X\):
-\[
-PD(X) = \Phi\left(\frac{\Phi^{-1}(PD_{TTC}) - \sqrt{\rho}X}{\sqrt{1-\rho}}\right)
-\]
+    st.markdown("""
+    This tool visualizes **Point-in-Time (PIT) PD** and **PIT LGD** under different scenarios.
+    You can toggle TTC PD, EL, and rho for multiple scenarios.
+    """)
 
-This links **PD to the macroeconomy**.
+    # ---------------- Display Equations ----------------
+    st.subheader("Model Equations")
 
----
+    st.latex(r"""
+    PD_{PIT}(x) = \Phi\left(\frac{\Phi^{-1}(PD_{TTC}) - \sqrt{\rho}\,x}{\sqrt{1-\rho}}\right)
+    """)
 
-### **2. Jacob Frye Systematic LGD**
-Unconditional expected loss:
-\[
-EL = PD_{TTC}\times LGD_{TTC}
-\]
+    st.latex(r"""
+    LGD_{PIT} = \frac{1}{DR} \, \Phi\left( \Phi^{-1}(DR) - \frac{\Phi^{-1}(PD) - \Phi^{-1}(EL)}{\sqrt{1-\rho}} \right)
+    """)
 
-Frye’s PIT LGD formula:
-\[
-LGD(X) = 
-\frac{
-\Phi\left(
-\Phi^{-1}(DR(X)) - 
-\frac{
-\Phi^{-1}(PD) - \Phi^{-1}(EL)
-}{
-\sqrt{1-\rho}
-}
-\right)
-}{
-DR(X)
-}
-\]
+    st.latex(r"""
+    EL_{PIT} = PD_{PIT} \times LGD_{PIT}
+    """)
 
-Meaning:
-- In bad economic states → **high DR** → **high LGD**
-- In good states → DR ↓ → LGD ↓
+    # ---------------- Scenario controls ----------------
+    st.sidebar.header("Model Inputs")
+    num_scenarios = st.sidebar.slider("Number of scenarios", 1, 3, 2)
 
----
+    scenarios = []
+    for i in range(num_scenarios):
+        st.sidebar.subheader(f"Scenario {i+1}")
+        ttc_pd = st.sidebar.number_input(f"TTC PD (Scenario {i+1})", 0.0001, 1.0, 0.02, format="%.4f")
+        el = st.sidebar.number_input(f"EL (Scenario {i+1})", 0.0001, 1.0, 0.01, format="%.4f")
+        rho = st.sidebar.number_input(f"Rho (Scenario {i+1})", 0.001, 0.99, 0.10, format="%.3f")
+        scenarios.append({"ttc_pd": ttc_pd, "el": el, "rho": rho})
 
-### **3. PIT Loss**
-\[
-Loss(X) = PD(X) \times LGD(X)
-\]
+    # Range of macro factor X
+    x_vals = np.linspace(-3, 3, 300)
 
-""")
+    # ---------------- PIT PD Plot ----------------
+    fig1, ax1 = plt.subplots()
+    for idx, sc in enumerate(scenarios):
+        pit_pds = vasicek_pit_pd(sc["ttc_pd"], sc["rho"], x_vals)
+        ax1.plot(x_vals, pit_pds, label=f"Scenario {idx+1}")
+    ax1.set_title("PIT PD vs Systematic Factor X")
+    ax1.set_xlabel("Systematic Factor X (Economic State)")
+    ax1.set_ylabel("PIT PD")
+    ax1.legend()
+    st.pyplot(fig1)
 
-# -------------------------------------------------------------
-# Calculate PIT curves and scenarios
-# -------------------------------------------------------------
-x_vals = np.linspace(-3, 3, 200)
-pit_pd_curve = vasicek_pd(PD, rho, x_vals)
+    # ---------------- PIT LGD Plot ----------------
+    fig2, ax2 = plt.subplots()
+    for idx, sc in enumerate(scenarios):
+        pit_pds = vasicek_pit_pd(sc["ttc_pd"], sc["rho"], x_vals)
+        pit_lgds = frye_pit_lgd(sc["ttc_pd"], sc["el"], sc["rho"], pit_pds)
+        ax2.plot(x_vals, pit_lgds, label=f"Scenario {idx+1}")
+    ax2.set_title("PIT LGD vs Systematic Factor X (Frye Model)")
+    ax2.set_xlabel("Systematic Factor X")
+    ax2.set_ylabel("PIT LGD")
+    ax2.legend()
+    st.pyplot(fig2)
 
-# -------------------------------------------------------------
-# Plot
-# -------------------------------------------------------------
-fig, ax = plt.subplots(figsize=(10, 6))
-ax.plot(x_vals, pit_pd_curve, label="PIT PD (Vasicek)", linewidth=2)
+    # ---------------- PIT Expected Loss Plot ----------------
+    fig3, ax3 = plt.subplots()
+    for idx, sc in enumerate(scenarios):
+        pit_pds = vasicek_pit_pd(sc["ttc_pd"], sc["rho"], x_vals)
+        pit_lgds = frye_pit_lgd(sc["ttc_pd"], sc["el"], sc["rho"], pit_pds)
+        losses = pit_pds * pit_lgds
+        ax3.plot(x_vals, losses, label=f"Scenario {idx+1}")
+    ax3.set_title("PIT Expected Loss vs Systematic Factor X")
+    ax3.set_xlabel("Systematic Factor X")
+    ax3.set_ylabel("Expected Loss = PIT PD × PIT LGD")
+    ax3.legend()
+    st.pyplot(fig3)
 
-colors = ["red", "green", "purple"]
 
-for i, DR in enumerate(scenario_DRs):
-    color = colors[i % len(colors)]
-
-    lgd = frye_lgd(PD, EL, rho, DR)
-    loss = DR * lgd
-
-    # Recover X associated with DR
-    C = norm.ppf(DR)
-    A = norm.ppf(PD)
-    X = (A - C * np.sqrt(1 - rho)) / np.sqrt(rho)
-
-    ax.scatter([X], [DR], color=color, label=f"Scenario {i+1}: DR={DR:.1%}", s=80)
-    ax.text(X, DR, f"\nLGD={lgd:.1%}\nLoss={loss:.1%}",
-            fontsize=9, color=color)
-
-ax.set_title("PIT PD Curve With PIT LGD & Loss (Frye)")
-ax.set_xlabel("Systematic Factor X")
-ax.set_ylabel("Probability")
-ax.grid(True)
-ax.legend()
-
-st.pyplot(fig)
-
-# -------------------------------------------------------------
-# Scenario output table
-# -------------------------------------------------------------
-st.write("## Scenario Results")
-
-for i, DR in enumerate(scenario_DRs):
-    lgd = frye_lgd(PD, EL, rho, DR)
-    st.write(
-        f"### Scenario {i+1}\n"
-        f"- PIT DR = **{DR:.2%}**\n"
-        f"- PIT LGD (Frye) = **{lgd:.2%}**\n"
-        f"- PIT Loss = **{(DR*lgd):.2%}**\n"
-    )
+if __name__ == "__main__":
+    main()
